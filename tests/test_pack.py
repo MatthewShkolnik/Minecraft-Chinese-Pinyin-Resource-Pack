@@ -688,6 +688,60 @@ class TestV130(unittest.TestCase):
         self.assertIn("item.diamond_sword.name=钻石剑 §7(Zuànshí Jiàn)§r", bedrock)
         self.assertIn("options.title=选项\n", bedrock)
 
+    # --- Caching and command keys -------------------------------------------------------------
+
+    def test_fetch_refresh_and_fallback(self):
+        """Refreshed files are re-downloaded online, fall back to cache on network errors, and never refresh offline."""
+        import requests
+
+        class FakeResponse:
+            def __init__(self, data):
+                self.data = data
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.data
+
+        class FakeSession:
+            def __init__(self, data=None, fail=False):
+                self.data, self.fail, self.calls = data, fail, 0
+
+            def get(self, url, timeout=None):
+                self.calls += 1
+                if self.fail:
+                    raise requests.ConnectionError("offline")
+                return FakeResponse(self.data)
+
+        with tempfile.TemporaryDirectory() as cache_dir:
+            cache = os.path.join(cache_dir, "manifest.json")
+            with open(cache, "w", encoding="utf-8") as f:
+                json.dump({"v": 1}, f)
+
+            # Without refresh, the cache wins
+            session = FakeSession({"v": 2})
+            self.assertEqual(fetch_json("u", cache, session), {"v": 1})
+            self.assertEqual(session.calls, 0)
+            # With refresh, the network wins and the cache is updated
+            self.assertEqual(fetch_json("u", cache, FakeSession({"v": 2}), refresh=True), {"v": 2})
+            self.assertEqual(fetch_json("u", cache, FakeSession(fail=True), refresh=True), {"v": 2})
+            # Offline never touches the network
+            session = FakeSession({"v": 3})
+            self.assertEqual(fetch_json("u", cache, session, offline=True, refresh=True), {"v": 2})
+            self.assertEqual(session.calls, 0)
+
+    def test_command_keys_without_english_are_omitted(self):
+        """Command keys missing from the target version's en_us are dropped, never left in Chinese."""
+        raw = {"commands.give.success": "给予", "commands.future.only": "未来的命令", "gui.done": "完成"}
+        out = convert_lang_data(raw, {"commands.give.success": "Gave"}, pinyin_color=None)
+        self.assertEqual(out["commands.give.success"], "Gave")
+        self.assertNotIn("commands.future.only", out)
+        self.assertEqual(out["gui.done"], "完成 (Wánchéng)")
+        bedrock = process_bedrock_lang("commands.future.only=未来的命令\ngui.done=完成\n", {})
+        self.assertNotIn("commands.future.only", bedrock)
+        self.assertIn("gui.done=完成", bedrock)
+
     # --- Packaging ---------------------------------------------------------------------------
 
     def test_pack_mcmeta_formats(self):

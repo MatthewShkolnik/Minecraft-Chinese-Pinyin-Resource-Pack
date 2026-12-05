@@ -8,6 +8,7 @@ import logging
 import argparse
 import uuid
 import functools
+import hashlib
 
 try:
     import requests
@@ -153,12 +154,22 @@ def _get_jyutping_converter():
     return _jyutping_converter
 
 
-def fetch_json(url, cache_path=None, session=None, offline=False):
-    """Fetches JSON from URL with optional disk caching. In offline mode, only uses cache."""
-    if cache_path and os.path.exists(cache_path):
+def _fetch(url, cache_path, session, offline, refresh, as_json):
+    """Fetches a URL with disk caching.
+
+    - offline: only the cache is used.
+    - refresh: online builds always re-download (falling back to the cache if the network fails);
+      used for files whose content changes under a fixed URL (version manifest, Bedrock texts).
+    """
+    have_cache = bool(cache_path) and os.path.exists(cache_path)
+
+    def read_cache():
+        with open(cache_path, "r", encoding="utf-8") as f:
+            return json.load(f) if as_json else f.read()
+
+    if have_cache and (offline or not refresh):
         try:
-            with open(cache_path, "r", encoding="utf-8") as f:
-                return json.load(f)
+            return read_cache()
         except Exception as e:
             if offline:
                 raise RuntimeError(f"Offline mode: Failed to read cached file at {cache_path}: {e}")
@@ -166,50 +177,49 @@ def fetch_json(url, cache_path=None, session=None, offline=False):
     if offline:
         raise RuntimeError(f"Offline mode: Required cache file not found at {cache_path or url}. Run without --offline first.")
 
-    s = session or requests.Session()
-    resp = s.get(url)
-    resp.raise_for_status()
-    data = resp.json()
+    try:
+        s = session or requests.Session()
+        resp = s.get(url, timeout=60)
+        resp.raise_for_status()
+        data = resp.json() if as_json else resp.text
+    except requests.RequestException as e:
+        if refresh and have_cache:
+            print(f"Warning: Could not refresh {url} ({e}); using cached copy")
+            return read_cache()
+        raise
 
     if cache_path:
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         with open(cache_path, "w", encoding="utf-8") as f:
-            json.dump(data, f)
+            if as_json:
+                json.dump(data, f)
+            else:
+                f.write(data)
 
     return data
 
 
-def fetch_text(url, cache_path=None, session=None, offline=False):
+def fetch_json(url, cache_path=None, session=None, offline=False, refresh=False):
+    """Fetches JSON from URL with optional disk caching. In offline mode, only uses cache."""
+    return _fetch(url, cache_path, session, offline, refresh, as_json=True)
+
+
+def fetch_text(url, cache_path=None, session=None, offline=False, refresh=False):
     """Fetches text content from URL with optional disk caching. In offline mode, only uses cache."""
-    if cache_path and os.path.exists(cache_path):
-        try:
-            with open(cache_path, "r", encoding="utf-8") as f:
-                return f.read()
-        except Exception as e:
-            if offline:
-                raise RuntimeError(f"Offline mode: Failed to read cached file at {cache_path}: {e}")
+    return _fetch(url, cache_path, session, offline, refresh, as_json=False)
 
-    if offline:
-        raise RuntimeError(f"Offline mode: Required cache file not found at {cache_path or url}. Run without --offline first.")
 
-    s = session or requests.Session()
-    resp = s.get(url)
-    resp.raise_for_status()
-    text = resp.text
-
-    if cache_path:
-        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-        with open(cache_path, "w", encoding="utf-8") as f:
-            f.write(text)
-
-    return text
+def _url_cache_name(prefix, url):
+    """Cache file name keyed by URL. Mojang version and asset index URLs embed the content hash,
+    so a changed file gets a new cache entry instead of being served stale forever."""
+    return f"{prefix}_{hashlib.sha1(url.encode('utf-8')).hexdigest()[:16]}.json"
 
 
 def get_version_info(target_version=None, cache_dir=None, session=None, offline=False):
     """Finds target version URL from Mojang version manifest."""
     manifest_cache = os.path.join(cache_dir, "version_manifest_v2.json") if cache_dir else None
     url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-    manifest = fetch_json(url, manifest_cache, session, offline=offline)
+    manifest = fetch_json(url, manifest_cache, session, offline=offline, refresh=True)
 
     version_id = target_version or manifest["latest"]["release"]
     version_url = None
@@ -227,7 +237,7 @@ def get_version_info(target_version=None, cache_dir=None, session=None, offline=
 
 def get_version_data(version_id, version_url, cache_dir=None, session=None, offline=False):
     """Retrieves full version data from version_url."""
-    v_cache = os.path.join(cache_dir, f"version_{version_id}.json") if cache_dir else None
+    v_cache = os.path.join(cache_dir, _url_cache_name(f"version_{version_id}", version_url)) if cache_dir else None
     return fetch_json(version_url, v_cache, session, offline=offline)
 
 
@@ -251,7 +261,7 @@ def get_client_assets(v_data, cache_dir=None, session=None, offline=False):
     print(f"Downloading client jar for {version_id} to extract en_us strings and pack metadata...")
     client_url = v_data["downloads"]["client"]["url"]
     s = session or requests.Session()
-    resp = s.get(client_url)
+    resp = s.get(client_url, timeout=300)
     resp.raise_for_status()
 
     pack_format = KNOWN_PACK_FORMATS.get(version_id)
@@ -280,7 +290,7 @@ def get_client_assets(v_data, cache_dir=None, session=None, offline=False):
 
 def get_lang_file(asset_index_url, lang_name, cache_dir=None, session=None, offline=False):
     """Downloads a Minecraft language file from Mojang asset objects."""
-    index_cache = os.path.join(cache_dir, "asset_index.json") if cache_dir else None
+    index_cache = os.path.join(cache_dir, _url_cache_name("asset_index", asset_index_url)) if cache_dir else None
     asset_index = fetch_json(asset_index_url, index_cache, session, offline=offline)
 
     lang_info = asset_index["objects"].get(f"minecraft/lang/{lang_name}")
@@ -638,7 +648,9 @@ def convert_lang_data(
     converted = {}
     for key, value in lang_data.items():
         if is_command_key(key):
-            converted[key] = en_us_data.get(key, value)
+            # Keys without an English source belong to other game versions; omit them rather than leak Chinese
+            if key in en_us_data:
+                converted[key] = en_us_data[key]
         elif should_annotate(key, value, annotate, "java"):
             converted[key] = convert_to_pinyin(
                 value, is_classical=is_classical, pinyin_style=pinyin_style, **annotation
@@ -846,7 +858,10 @@ def process_bedrock_lang(
                 comment_suffix = "\t#" + comment_suffix
 
             if is_command_key(key):
-                clean_val = en_us_dict.get(key, val)
+                if key not in en_us_dict:
+                    # No English source for this command string: omit it rather than leak Chinese
+                    continue
+                clean_val = en_us_dict[key]
             elif should_annotate(key, val, annotate, "bedrock"):
                 clean_val = convert_to_pinyin(
                     val,
@@ -877,7 +892,8 @@ def fetch_bedrock_texts(cache_dir=None, session=None, offline=False):
             f"{BEDROCK_TEXTS_BASE_URL}/{name}.lang",
             os.path.join(bedrock_cache_dir, f"{name}.lang") if bedrock_cache_dir else None,
             s,
-            offline=offline
+            offline=offline,
+            refresh=True
         )
     return texts
 
