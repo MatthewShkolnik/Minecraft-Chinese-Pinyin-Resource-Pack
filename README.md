@@ -38,7 +38,7 @@ A Minecraft resource pack (for both **Java Edition** and **Bedrock Edition**) th
 * **Domain Polyphone Overrides (`data/pinyin_overrides.json`)**: Fine-tuned pronunciation for Minecraft terminology in both Simplified and Traditional forms (e.g. `多重射击` -> `Duōchóng Shèjī`, `切石机` -> `Qiēshíjī`, `闪长岩` -> `Shǎnchángyán`, `切换` -> `Qiēhuàn`, `校频`/`校準` -> `Jiào-`, `重生錨` -> `Chóngshēngmáo`, `重锤` -> `Zhòngchuí`, `藏宝图` -> `Cángbǎotú`, `附魔` -> `Fùmó`). Cantonese overrides live in `data/jyutping_overrides.json`.
 * **100% English Commands Preserved**: All command syntax, arguments, error parsing strings, and command feedback (`/give`, `/teleport`, `/locate`, `/gamerule`, argument helpers, SNBT parsing) remain in standard English to maintain muscle memory and autocomplete functionality across both Java and Bedrock editions.
 * **Multi-Version Compatibility**: `pack.mcmeta` declares pack formats 32 through the targeted release (97 for Java 26.3) using both the legacy `supported_formats` field and the `min_format`/`max_format` fields required since Java 1.21.9.
-* **Fast Offline Generation**: Includes a Python generator with `--offline` build support from local asset cache without network overhead. Archives are reproducible (sorted entries, fixed timestamps), so checksums only change when content does.
+* **Fast Offline Generation**: Includes a Python generator with `--offline` build support from local asset cache without network overhead. Archives are deterministic (sorted entries, fixed timestamps), so rebuilding with the same Python/zlib build produces identical checksums.
 
 ---
 

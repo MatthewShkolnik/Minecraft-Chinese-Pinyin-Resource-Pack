@@ -39,7 +39,7 @@ This release fixes pack compatibility with Java 1.21.9 and newer (including 26.x
 * **Java 1.21.9+ / 26.x compatibility**: `pack.mcmeta` now includes the required `min_format` / `max_format` fields alongside `pack_format` and `supported_formats`. It declares formats 32–97 (Java 1.20.5 through 26.3).
 * **Missing pack icon**: v1.2.1 release archives had no `pack.png` / `pack_icon.png`. Every `.zip` and `.mcpack` now includes the icon.
 * **Stale files in archives**: build folders are cleaned before each build, so leftovers from earlier builds can no longer end up in the archives.
-* **Reproducible archives**: sorted entries and fixed timestamps, so checksums only change when content does.
+* **Deterministic archives**: sorted entries and fixed timestamps, so rebuilding in the same environment produces identical checksums.
 
 ### Pronunciation
 * **Mandarin corrections**:
