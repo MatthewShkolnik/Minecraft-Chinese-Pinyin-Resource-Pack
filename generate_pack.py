@@ -19,7 +19,7 @@ except ImportError:
 # Suppress jieba logging
 jieba.setLogLevel(logging.WARNING)
 
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 
 # Comprehensive CJK regex covering BMP, Extension A, compatibility ideographs, and Extension B+
 CJK_REGEX = re.compile(r'([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002ebe0]+)')
@@ -79,14 +79,18 @@ def load_overrides(overrides_path):
     except Exception as e:
         print(f"Warning: Failed to load overrides from {overrides_path}: {e}")
 
-def fetch_json(url, cache_path=None, session=None):
-    """Fetches JSON from URL with optional disk caching."""
+def fetch_json(url, cache_path=None, session=None, offline=False):
+    """Fetches JSON from URL with optional disk caching. In offline mode, only uses cache."""
     if cache_path and os.path.exists(cache_path):
         try:
             with open(cache_path, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
-            pass
+        except Exception as e:
+            if offline:
+                raise RuntimeError(f"Offline mode: Failed to read cached file at {cache_path}: {e}")
+
+    if offline:
+        raise RuntimeError(f"Offline mode: Required cache file not found at {cache_path or url}. Run without --offline first.")
 
     s = session or requests.Session()
     resp = s.get(url)
@@ -100,14 +104,18 @@ def fetch_json(url, cache_path=None, session=None):
 
     return data
 
-def fetch_text(url, cache_path=None, session=None):
-    """Fetches text content from URL with optional disk caching."""
+def fetch_text(url, cache_path=None, session=None, offline=False):
+    """Fetches text content from URL with optional disk caching. In offline mode, only uses cache."""
     if cache_path and os.path.exists(cache_path):
         try:
             with open(cache_path, "r", encoding="utf-8") as f:
                 return f.read()
-        except Exception:
-            pass
+        except Exception as e:
+            if offline:
+                raise RuntimeError(f"Offline mode: Failed to read cached file at {cache_path}: {e}")
+
+    if offline:
+        raise RuntimeError(f"Offline mode: Required cache file not found at {cache_path or url}. Run without --offline first.")
 
     s = session or requests.Session()
     resp = s.get(url)
@@ -121,11 +129,11 @@ def fetch_text(url, cache_path=None, session=None):
 
     return text
 
-def get_version_info(target_version=None, cache_dir=None, session=None):
+def get_version_info(target_version=None, cache_dir=None, session=None, offline=False):
     """Finds target version URL from Mojang version manifest."""
     manifest_cache = os.path.join(cache_dir, "version_manifest_v2.json") if cache_dir else None
     url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-    manifest = fetch_json(url, manifest_cache, session)
+    manifest = fetch_json(url, manifest_cache, session, offline=offline)
 
     version_id = target_version or manifest["latest"]["release"]
     version_url = None
@@ -140,12 +148,12 @@ def get_version_info(target_version=None, cache_dir=None, session=None):
 
     return version_id, version_url
 
-def get_version_data(version_id, version_url, cache_dir=None, session=None):
+def get_version_data(version_id, version_url, cache_dir=None, session=None, offline=False):
     """Retrieves full version data from version_url."""
     v_cache = os.path.join(cache_dir, f"version_{version_id}.json") if cache_dir else None
-    return fetch_json(version_url, v_cache, session)
+    return fetch_json(version_url, v_cache, session, offline=offline)
 
-def get_client_assets(v_data, cache_dir=None, session=None):
+def get_client_assets(v_data, cache_dir=None, session=None, offline=False):
     """Extracts en_us.json and pack_format from client jar, caching result locally."""
     version_id = v_data["id"]
     cache_path = os.path.join(cache_dir, f"client_assets_{version_id}.json") if cache_dir else None
@@ -155,8 +163,12 @@ def get_client_assets(v_data, cache_dir=None, session=None):
             with open(cache_path, "r", encoding="utf-8") as f:
                 cached = json.load(f)
                 return cached["pack_format"], cached["en_us_data"]
-        except Exception:
-            pass
+        except Exception as e:
+            if offline:
+                raise RuntimeError(f"Offline mode: Failed to read cached client assets at {cache_path}: {e}")
+
+    if offline:
+        raise RuntimeError(f"Offline mode: Cached client assets not found at {cache_path}. Run without --offline first.")
 
     print(f"Downloading client jar for {version_id} to extract en_us strings and pack metadata...")
     client_url = v_data["downloads"]["client"]["url"]
@@ -186,10 +198,10 @@ def get_client_assets(v_data, cache_dir=None, session=None):
 
     return pack_format, en_us_data
 
-def get_lang_file(asset_index_url, lang_name, cache_dir=None, session=None):
+def get_lang_file(asset_index_url, lang_name, cache_dir=None, session=None, offline=False):
     """Downloads a Minecraft language file from Mojang asset objects."""
     index_cache = os.path.join(cache_dir, "asset_index.json") if cache_dir else None
-    asset_index = fetch_json(asset_index_url, index_cache, session)
+    asset_index = fetch_json(asset_index_url, index_cache, session, offline=offline)
 
     lang_info = asset_index["objects"].get(f"minecraft/lang/{lang_name}")
     if not lang_info:
@@ -199,7 +211,7 @@ def get_lang_file(asset_index_url, lang_name, cache_dir=None, session=None):
     lang_url = f"https://resources.download.minecraft.net/{lang_hash[:2]}/{lang_hash}"
     lang_cache = os.path.join(cache_dir, f"lang_{lang_hash}_{lang_name}") if cache_dir else None
 
-    return fetch_json(lang_url, lang_cache, session)
+    return fetch_json(lang_url, lang_cache, session, offline=offline)
 
 MINECRAFT_COLOR_NAMES = {
     "black": "§0",
@@ -238,7 +250,37 @@ def normalize_color_code(pinyin_color):
         return val
     return f"§{val}"
 
-def convert_to_pinyin(text, is_classical=False, pinyin_color="§7", pinyin_style="marks", recall=False):
+BRACKET_STYLES = {
+    "parentheses": ("(", ")"),
+    "round": ("(", ")"),
+    "()": ("(", ")"),
+    "brackets": ("[", "]"),
+    "square": ("[", "]"),
+    "[]": ("[", "]"),
+    "angle": ("<", ">"),
+    "<>": ("<", ">"),
+    "slash": ("/ ", ""),
+    "/": ("/ ", ""),
+    "none": ("", ""),
+    "off": ("", ""),
+}
+
+def normalize_bracket_style(bracket_style):
+    """Normalizes bracket style name to supported (open, close) delimiter tuple."""
+    if not bracket_style:
+        return ("(", ")")
+    val = str(bracket_style).strip().lower()
+    return BRACKET_STYLES.get(val, ("(", ")"))
+
+def convert_to_pinyin(
+    text,
+    is_classical=False,
+    pinyin_color="§7",
+    pinyin_style="marks",
+    pinyin_case="title",
+    bracket_style="parentheses",
+    recall=False
+):
     """Converts Chinese characters within text to tone-marked Pinyin, Bopomofo, or Jyutping annotations."""
     if not CJK_REGEX.search(text):
         return text
@@ -256,6 +298,8 @@ def convert_to_pinyin(text, is_classical=False, pinyin_color="§7", pinyin_style
         style_enum = pypinyin.Style.TONE
 
     color_code = normalize_color_code(pinyin_color)
+    open_b, close_b = normalize_bracket_style(bracket_style)
+    pinyin_case = str(pinyin_case).lower() if pinyin_case else "title"
     tokens = CJK_REGEX.split(text)
     res = []
 
@@ -272,6 +316,11 @@ def convert_to_pinyin(text, is_classical=False, pinyin_color="§7", pinyin_style
                     if not jy:
                         pys = pypinyin.pinyin(ch, style=pypinyin.Style.TONE3)
                         jy = pys[0][0] if pys else ch
+                    if pinyin_case == "upper":
+                        jy = jy.upper()
+                    elif pinyin_case == "lower":
+                        jy = jy.lower()
+                    # By default (title), Jyutping remains standard lowercase
                     py_words.append(jy)
             elif is_bopomofo:
                 py_words = []
@@ -283,44 +332,85 @@ def convert_to_pinyin(text, is_classical=False, pinyin_color="§7", pinyin_style
                 py_words = []
                 for ch in token:
                     pys = pypinyin.pinyin(ch, style=style_enum)
-                    py_words.append(pys[0][0].capitalize())
+                    val = pys[0][0]
+                    if pinyin_case == "lower":
+                        val = val.lower()
+                    elif pinyin_case == "upper":
+                        val = val.upper()
+                    else:
+                        val = val.capitalize()
+                    py_words.append(val)
             else:
                 words = jieba.lcut(token)
                 py_words = []
                 for w in words:
                     pys = pypinyin.pinyin(w, style=style_enum)
-                    w_py = ''.join([py[0] for py in pys]).capitalize()
+                    w_py = ''.join([py[0] for py in pys])
+                    if pinyin_case == "lower":
+                        w_py = w_py.lower()
+                    elif pinyin_case == "upper":
+                        w_py = w_py.upper()
+                    else:
+                        w_py = w_py.capitalize()
                     py_words.append(w_py)
 
             pinyin_str = ' '.join(py_words)
             if recall:
-                if color_code:
-                    res.append(f"{pinyin_str} {color_code}({token})§r")
-                else:
-                    res.append(f"{pinyin_str} ({token})")
+                primary = pinyin_str
+                secondary = token
             else:
-                if color_code:
-                    res.append(f"{token} {color_code}({pinyin_str})§r")
+                primary = token
+                secondary = pinyin_str
+
+            if color_code:
+                if open_b or close_b:
+                    annotated = f"{primary} {color_code}{open_b}{secondary}{close_b}§r"
                 else:
-                    res.append(f"{token} ({pinyin_str})")
+                    annotated = f"{primary} {color_code}{secondary}§r"
+            else:
+                if open_b or close_b:
+                    annotated = f"{primary} {open_b}{secondary}{close_b}"
+                else:
+                    annotated = f"{primary} {secondary}"
+
+            # Ensure clean spacing if previous token was non-CJK Latin/number word
+            if res and re.search(r'[A-Za-z0-9]$', res[-1]) and not res[-1].endswith(('%', '§')):
+                res.append(" ")
+            res.append(annotated)
         else:
+            # Non-CJK token: ensure boundary space if previous token ended with §r or closing delimiter
+            if res and (res[-1].endswith("§r") or re.search(r'[\)\]\>]$', res[-1])) and re.match(r'^[A-Za-z0-9]', token):
+                res.append(" ")
             res.append(token)
 
     raw = ''.join(res)
-    # Ensure clean spacing between closing parenthesis / color reset and following alphanumeric characters
-    formatted = re.sub(r'(\)(?:§[0-9a-fk-or])?)([A-Za-z0-9])', r'\1 \2', raw)
+    # Ensure clean spacing between closing bracket / color reset and following alphanumeric characters
+    formatted = re.sub(r'([\)\]\>](?:§[0-9a-fk-or])?)([A-Za-z0-9])', r'\1 \2', raw)
     if recall:
         # In recall mode, ensure clean spacing between preceding Latin/number token and following capitalized Pinyin token
         formatted = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', formatted)
     return formatted
 
-def convert_to_jyutping(text, pinyin_color="§7", recall=False):
+def convert_to_jyutping(text, pinyin_color="§7", pinyin_case="title", bracket_style="parentheses", recall=False):
     """Converts Chinese text to Cantonese Jyutping annotations."""
-    return convert_to_pinyin(text, pinyin_color=pinyin_color, pinyin_style="jyutping", recall=recall)
+    return convert_to_pinyin(
+        text,
+        pinyin_color=pinyin_color,
+        pinyin_style="jyutping",
+        pinyin_case=pinyin_case,
+        bracket_style=bracket_style,
+        recall=recall
+    )
 
-def convert_to_bopomofo(text, pinyin_color="§7", recall=False):
+def convert_to_bopomofo(text, pinyin_color="§7", bracket_style="parentheses", recall=False):
     """Converts Chinese text to Bopomofo (Zhuyin) annotations."""
-    return convert_to_pinyin(text, pinyin_color=pinyin_color, pinyin_style="bopomofo", recall=recall)
+    return convert_to_pinyin(
+        text,
+        pinyin_color=pinyin_color,
+        pinyin_style="bopomofo",
+        bracket_style=bracket_style,
+        recall=recall
+    )
 
 def is_command_key(key):
     """Matches keys related to command syntax, arguments, parsers, and command feedback."""
@@ -332,7 +422,17 @@ def is_command_key(key):
         'predicate.unknown', 'item_modifier.unknown'
     ))
 
-def process_and_save_lang(lang_name, lang_data, en_us_data, assets_dir, pinyin_color="§7", pinyin_style="marks", recall=False):
+def process_and_save_lang(
+    lang_name,
+    lang_data,
+    en_us_data,
+    assets_dir,
+    pinyin_color="§7",
+    pinyin_style="marks",
+    pinyin_case="title",
+    bracket_style="parentheses",
+    recall=False
+):
     """Processes translations with Pinyin, preserving English for commands."""
     print(f"Applying Pinyin transformation to {lang_name}...")
     converted_data = {}
@@ -348,6 +448,8 @@ def process_and_save_lang(lang_name, lang_data, en_us_data, assets_dir, pinyin_c
                 is_classical=is_classical,
                 pinyin_color=pinyin_color,
                 pinyin_style=pinyin_style,
+                pinyin_case=pinyin_case,
+                bracket_style=bracket_style,
                 recall=recall
             )
 
@@ -367,6 +469,8 @@ def build_pack_variant(
     en_us_data,
     pinyin_color="§7",
     pinyin_style="marks",
+    pinyin_case="title",
+    bracket_style="parentheses",
     recall=False,
     zip_filename="Pinyin_Resource_Pack.zip",
     no_zip=False
@@ -386,6 +490,8 @@ def build_pack_variant(
             assets_dir,
             pinyin_color=pinyin_color,
             pinyin_style=pinyin_style,
+            pinyin_case=pinyin_case,
+            bracket_style=bracket_style,
             recall=recall
         )
         if lang == "zh_cn.json":
@@ -423,6 +529,7 @@ def build_pack_variant(
                     v,
                     pinyin_color=pinyin_color,
                     pinyin_style="bopomofo",
+                    bracket_style=bracket_style,
                     recall=recall
                 )
         zh_zy_data["language.code"] = "zh_zy"
@@ -444,6 +551,8 @@ def build_pack_variant(
                     v,
                     pinyin_color=pinyin_color,
                     pinyin_style="jyutping",
+                    pinyin_case=pinyin_case,
+                    bracket_style=bracket_style,
                     recall=recall
                 )
         zh_yue_data["language.code"] = "zh_yue"
@@ -521,7 +630,15 @@ def build_pack_variant(
 
 BEDROCK_TEXTS_BASE_URL = "https://raw.githubusercontent.com/Mojang/bedrock-samples/main/resource_pack/texts"
 
-def process_bedrock_lang(raw_text, en_us_dict, pinyin_color="§7", pinyin_style="marks", recall=False):
+def process_bedrock_lang(
+    raw_text,
+    en_us_dict,
+    pinyin_color="§7",
+    pinyin_style="marks",
+    pinyin_case="title",
+    bracket_style="parentheses",
+    recall=False
+):
     """Processes lines of a Bedrock .lang file, transforming text and preserving English commands."""
     output_lines = []
     for line in raw_text.splitlines():
@@ -544,6 +661,8 @@ def process_bedrock_lang(raw_text, en_us_dict, pinyin_color="§7", pinyin_style=
                     val,
                     pinyin_color=pinyin_color,
                     pinyin_style=pinyin_style,
+                    pinyin_case=pinyin_case,
+                    bracket_style=bracket_style,
                     recall=recall
                 )
             output_lines.append(f"{key}={clean_val}{comment_suffix}")
@@ -556,10 +675,13 @@ def build_bedrock_pack(
     pack_name="Pinyin_Bedrock_Pack",
     pinyin_color="§7",
     pinyin_style="marks",
+    pinyin_case="title",
+    bracket_style="parentheses",
     recall=False,
     mcpack_filename="Pinyin_Resource_Pack.mcpack",
     cache_dir=None,
     session=None,
+    offline=False,
     no_zip=False
 ):
     """Builds a Minecraft Bedrock Edition resource pack (.mcpack)."""
@@ -577,17 +699,20 @@ def build_bedrock_pack(
     en_us_raw = fetch_text(
         f"{BEDROCK_TEXTS_BASE_URL}/en_US.lang",
         os.path.join(bedrock_cache_dir, "en_US.lang") if bedrock_cache_dir else None,
-        s
+        s,
+        offline=offline
     )
     zh_cn_raw = fetch_text(
         f"{BEDROCK_TEXTS_BASE_URL}/zh_CN.lang",
         os.path.join(bedrock_cache_dir, "zh_CN.lang") if bedrock_cache_dir else None,
-        s
+        s,
+        offline=offline
     )
     zh_tw_raw = fetch_text(
         f"{BEDROCK_TEXTS_BASE_URL}/zh_TW.lang",
         os.path.join(bedrock_cache_dir, "zh_TW.lang") if bedrock_cache_dir else None,
-        s
+        s,
+        offline=offline
     )
 
     # Parse en_US into dict for command lookups
@@ -606,6 +731,8 @@ def build_bedrock_pack(
         en_us_dict,
         pinyin_color=pinyin_color,
         pinyin_style=pinyin_style,
+        pinyin_case=pinyin_case,
+        bracket_style=bracket_style,
         recall=recall
     )
     with open(os.path.join(texts_dir, "zh_CN.lang"), "w", encoding="utf-8") as f:
@@ -619,6 +746,8 @@ def build_bedrock_pack(
         en_us_dict,
         pinyin_color=pinyin_color,
         pinyin_style=pinyin_style,
+        pinyin_case=pinyin_case,
+        bracket_style=bracket_style,
         recall=recall
     )
     with open(os.path.join(texts_dir, "zh_TW.lang"), "w", encoding="utf-8") as f:
@@ -712,11 +841,11 @@ def build_resource_pack(args):
     session = requests.Session()
     session.headers.update({"User-Agent": f"Minecraft-Chinese-Pinyin-Pack-Generator/{__version__}"})
 
-    version_id, version_url = get_version_info(args.version, cache_dir, session)
-    v_data = get_version_data(version_id, version_url, cache_dir, session)
+    version_id, version_url = get_version_info(args.version, cache_dir, session, offline=args.offline)
+    v_data = get_version_data(version_id, version_url, cache_dir, session, offline=args.offline)
     asset_index_url = v_data["assetIndex"]["url"]
 
-    pack_format, en_us_data = get_client_assets(v_data, cache_dir, session)
+    pack_format, en_us_data = get_client_assets(v_data, cache_dir, session, offline=args.offline)
     print(f"✅ Version resolved: {version_id} (Pack Format: {pack_format}, English keys: {len(en_us_data)})")
 
     target_langs = args.langs
@@ -725,7 +854,7 @@ def build_resource_pack(args):
     raw_langs = {}
     for lang in target_langs:
         try:
-            raw_langs[lang] = get_lang_file(asset_index_url, lang, cache_dir, session)
+            raw_langs[lang] = get_lang_file(asset_index_url, lang, cache_dir, session, offline=args.offline)
         except Exception as e:
             print(f"❌ Failed to fetch {lang}: {e}")
 
@@ -756,6 +885,8 @@ def build_resource_pack(args):
                 en_us_data=en_us_data,
                 pinyin_color=pinyin_color,
                 pinyin_style=p_style,
+                pinyin_case=args.pinyin_case,
+                bracket_style=args.bracket_style,
                 recall=p_recall,
                 zip_filename=z_name,
                 no_zip=args.no_zip
@@ -770,6 +901,8 @@ def build_resource_pack(args):
             en_us_data=en_us_data,
             pinyin_color=pinyin_color,
             pinyin_style=args.pinyin_style,
+            pinyin_case=args.pinyin_case,
+            bracket_style=args.bracket_style,
             recall=args.recall,
             zip_filename=base_zip,
             no_zip=args.no_zip
@@ -789,12 +922,25 @@ def build_resource_pack(args):
             pack_name="Pinyin_Bedrock_Pack",
             pinyin_color=pinyin_color,
             pinyin_style=args.pinyin_style,
+            pinyin_case=args.pinyin_case,
+            bracket_style=args.bracket_style,
             recall=args.recall,
             mcpack_filename=bedrock_filename,
             cache_dir=cache_dir,
             session=session,
+            offline=args.offline,
             no_zip=args.no_zip
         )
+
+    print("\n" + "=" * 54)
+    print(f"✨ Minecraft Chinese with Pinyin Generator v{__version__}")
+    print(f"   Target Version:   {version_id} (Pack Format: {pack_format})")
+    print(f"   Language Files:   {', '.join(valid_langs)}")
+    print(f"   Pinyin Style:     {args.pinyin_style} | Case: {args.pinyin_case} | Brackets: {args.bracket_style}")
+    print(f"   Annotation Color: {pinyin_color or 'None (plain)'} | Recall: {args.recall}")
+    print(f"   Offline Mode:     {args.offline}")
+    print(f"   Output Directory: {dist_dir}")
+    print("=" * 54 + "\n")
 
 def load_config(config_path=".config"):
     """Loads settings from a configuration file.
@@ -886,6 +1032,18 @@ def parse_args(args_list=None):
         help="Phonetic style: 'marks' (tone marks), 'numbers' (tone numbers), 'plain' (no tones), 'bopomofo'/'zhuyin' (注音符號), or 'jyutping' (粵拼). Defaults to .config (or 'marks')."
     )
     parser.add_argument(
+        "--pinyin-case",
+        choices=["title", "lower", "upper"],
+        default=None,
+        help="Pinyin letter casing: 'title' (default, e.g. 'Zuànshí Jiàn'), 'lower' (e.g. 'zuànshí jiàn'), or 'upper' (e.g. 'ZUÀNSHÍ JIÀN'). Defaults to .config (or 'title')."
+    )
+    parser.add_argument(
+        "--bracket-style",
+        choices=["parentheses", "brackets", "angle", "slash", "none"],
+        default=None,
+        help="Bracket enclosure style for annotations: 'parentheses' (default, '(...)'), 'brackets' ('[...]'), 'angle' ('<...>'), 'slash' ('/ ...'), or 'none'. Defaults to .config (or 'parentheses')."
+    )
+    parser.add_argument(
         "--bedrock",
         action="store_true",
         help="Build Minecraft Bedrock Edition resource pack (.mcpack)"
@@ -900,6 +1058,11 @@ def parse_args(args_list=None):
         "--all-variants",
         action="store_true",
         help="Build all variants (Standard, Numbers, Recall, and Bedrock) in a single run."
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Use locally cached assets in .cache without querying Mojang APIs."
     )
     parser.add_argument(
         "--no-cache",
@@ -949,9 +1112,37 @@ def parse_args(args_list=None):
     if parsed.pinyin_style is None:
         parsed.pinyin_style = cfg.get("pinyin_style", "marks")
 
+    # Resolve pinyin_case (CLI overrides config, fallback "title")
+    if parsed.pinyin_case is None:
+        cfg_case = cfg.get("pinyin_case") if "pinyin_case" in cfg else cfg.get("case", "title")
+        parsed.pinyin_case = str(cfg_case).lower()
+    else:
+        parsed.pinyin_case = str(parsed.pinyin_case).lower()
+    if parsed.pinyin_case not in ("title", "lower", "upper"):
+        parsed.pinyin_case = "title"
+
+    # Resolve bracket_style (CLI overrides config, fallback "parentheses")
+    if parsed.bracket_style is None:
+        cfg_brackets = cfg.get("bracket_style") if "bracket_style" in cfg else cfg.get("brackets", "parentheses")
+        parsed.bracket_style = str(cfg_brackets).lower()
+    else:
+        parsed.bracket_style = str(parsed.bracket_style).lower()
+    canonical_brackets = {
+        "round": "parentheses", "()": "parentheses",
+        "square": "brackets", "[]": "brackets",
+        "<>": "angle", "/": "slash", "off": "none"
+    }
+    parsed.bracket_style = canonical_brackets.get(parsed.bracket_style, parsed.bracket_style)
+    if parsed.bracket_style not in BRACKET_STYLES:
+        parsed.bracket_style = "parentheses"
+
     # Resolve recall mode (CLI overrides config)
     if not parsed.recall and cfg.get("recall"):
         parsed.recall = bool(cfg.get("recall"))
+
+    # Resolve offline mode (CLI overrides config, fallback False)
+    if not parsed.offline and cfg.get("offline"):
+        parsed.offline = bool(cfg.get("offline"))
 
     return parsed
 

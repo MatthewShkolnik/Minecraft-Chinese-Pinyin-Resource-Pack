@@ -1,6 +1,6 @@
 # Minecraft Chinese with Pinyin (拼音) Resource Pack
 
-[![Release](https://img.shields.io/badge/Release-v1.2.1-emerald?style=for-the-badge&logo=github)](https://github.com/MatthewShkolnik/Minecraft-Chinese-Pinyin-Resource-Pack/releases)
+[![Release](https://img.shields.io/badge/Release-v1.2.2-emerald?style=for-the-badge&logo=github)](https://github.com/MatthewShkolnik/Minecraft-Chinese-Pinyin-Resource-Pack/releases)
 [![Minecraft Version](https://img.shields.io/badge/Minecraft-Java%20%26%20Bedrock-blue?style=for-the-badge&logo=mojang)](https://minecraft.net)
 [![Pack Format](https://img.shields.io/badge/Pack%20Format-32--97%20%7C%20Bedrock-purple?style=for-the-badge)](https://minecraft.wiki/w/Pack_format)
 [![CI](https://img.shields.io/badge/CI-Passing-brightgreen?style=for-the-badge&logo=github-actions)](https://github.com/MatthewShkolnik/Minecraft-Chinese-Pinyin-Resource-Pack/actions)
@@ -28,11 +28,13 @@ A Minecraft resource pack (for both **Java Edition** and **Bedrock Edition**) th
   * **Standard Tone Marks**: `钻石剑 §7(Zuànshí Jiàn)§r`
   * **Tone Numbers (`--pinyin-style numbers`)**: `钻石剑 §7(Zuan4shi2 Jian4)§r`
   * **Character Recall Mode (`--recall`)**: Inverts display order to test character recognition: `Zuànshí Jiàn §7(钻石剑)§r`
+  * **Pinyin Letter Casing (`--pinyin-case lower`)**: Choose between TitleCase (`Zuànshí Jiàn`), standard dictionary lowercase (`zuànshí jiàn`), or uppercase (`ZUÀNSHÍ JIÀN`).
+  * **Custom Bracket Enclosures (`--bracket-style brackets`)**: Choose parentheses `(...)`, square brackets `[...]`, angle brackets `<...>`, slashes `/ ...`, or plain un-bracketed annotations.
 * **Broad CJK Unicode Coverage**: Supports standard BMP Hanzi as well as CJK Extension A, compatibility, and supplementary plane characters (e.g. `䃮` cobblestone, `㭜` acacia, `䦪` creaking, `𥹉`).
-* **Domain Polyphone Overrides (`data/pinyin_overrides.json`)**: Fine-tuned pronunciation for Minecraft-specific terminology (e.g. `重锤` -> `Zhòngchuí`, `藏宝图` -> `Cángbǎotú`, `附魔` -> `Fùmó`, `嘎枝` -> `Gāzhī`, `粘性活塞` -> `Niánxìng Huósāi`).
+* **Domain Polyphone Overrides (`data/pinyin_overrides.json`)**: Fine-tuned pronunciation for Minecraft-specific terminology (e.g. `多重射击` -> `Duōchóng Shèjī`, `切石机` -> `Qiēshíjī`, `校准` -> `Jiàozhǔn`, `剥皮` -> `Bōpí`, `重锤` -> `Zhòngchuí`, `重型核心` -> `Zhòngxíng Héxīn`, `藏宝图` -> `Cángbǎotú`, `附魔` -> `Fùmó`, `不祥之兆` -> `Bùxiáng Zhīzhào`, `风弹` -> `Fēngdàn`).
 * **100% English Commands Preserved**: All command syntax, arguments, error parsing strings, and command feedback (`/give`, `/teleport`, `/locate`, `/gamerule`, argument helpers, SNBT parsing) remain in standard English to maintain muscle memory and autocomplete functionality across both Java and Bedrock editions.
 * **Multi-Version Compatibility**: Includes `supported_formats` (`min_inclusive: 32, max_inclusive: 97+`) to eliminate red "Incompatible pack" warnings across 1.20.5 through 1.21.4+ and newer releases.
-* **Fast Automated Asset Generation**: Includes a cached Python generator that queries Mojang's official `piston-meta` API with local caching and CLI flags.
+* **Fast Offline Generation**: Includes a Python generator with `--offline` build support from local asset cache without network overhead.
 
 ---
 
@@ -65,7 +67,7 @@ A Minecraft resource pack (for both **Java Edition** and **Bedrock Edition**) th
 ## Installation
 
 ### Java Edition
-1. Download `Minecraft-Chinese-Pinyin-v1.2.1.zip` (or Numbers / Recall variants) from [Releases](https://github.com/MatthewShkolnik/Minecraft-Chinese-Pinyin-Resource-Pack/releases).
+1. Download `Minecraft-Chinese-Pinyin-v1.2.2.zip` (or Numbers / Recall variants) from [Releases](https://github.com/MatthewShkolnik/Minecraft-Chinese-Pinyin-Resource-Pack/releases).
 2. In Minecraft: Java Edition, go to **Options** -> **Resource Packs...** -> **Open Pack Folder**.
 3. Copy the `.zip` file into the opened `resourcepacks` directory.
 4. Move the pack from the **Available** column to the **Selected** column, then click **Done**.
@@ -76,7 +78,7 @@ A Minecraft resource pack (for both **Java Edition** and **Bedrock Edition**) th
    * Or any standard Chinese dialect or English (US).
 
 ### Bedrock Edition
-1. Download `Minecraft-Chinese-Pinyin-v1.2.1.mcpack` from [Releases](https://github.com/MatthewShkolnik/Minecraft-Chinese-Pinyin-Resource-Pack/releases).
+1. Download `Minecraft-Chinese-Pinyin-v1.2.2.mcpack` from [Releases](https://github.com/MatthewShkolnik/Minecraft-Chinese-Pinyin-Resource-Pack/releases).
 2. Double-click or open the `.mcpack` file on Windows, Android, iOS, or iPadOS to import directly into Minecraft.
 3. In Minecraft: Bedrock Edition, navigate to **Settings** -> **Global Resources**, select the pack, and click **Activate**.
 
@@ -110,17 +112,29 @@ python generate_pack.py --pinyin-style numbers
 
 # Build Character Recall variant
 python generate_pack.py --recall
+
+# Build with dictionary lowercase Pinyin casing
+python generate_pack.py --pinyin-case lower
+
+# Build with square brackets
+python generate_pack.py --bracket-style brackets
+
+# Fast offline build using cached assets
+python generate_pack.py --offline
 ```
 
 ### 4. Configuration (`.config`)
 
-You can customize the Pinyin annotation color and defaults directly in the [`.config`](.config) file without passing command-line flags every time:
+You can customize the Pinyin annotation color, styling, casing, and bracket delimiters directly in the [`.config`](.config) file without passing command-line flags every time:
 
 ```ini
 # .config
-pinyin_color = §7      # Formatting code (§7, §6), color name (gray, gold, yellow), or 'none'
-pinyin_style = marks   # marks, numbers, plain, bopomofo, jyutping
-recall = false         # true or false
+pinyin_color  = §7           # Formatting code (§7, §6), color name (gray, gold, yellow), or 'none'
+pinyin_style  = marks        # marks, numbers, plain, bopomofo, jyutping
+pinyin_case   = title        # title (Zuànshí Jiàn), lower (zuànshí jiàn), upper (ZUÀNSHÍ JIÀN)
+bracket_style = parentheses  # parentheses (()), brackets ([]), angle (<>), slash (/), none
+recall        = false        # true or false
+offline       = false        # true or false (build from .cache without network queries)
 ```
 
 Supported color formats:
@@ -140,7 +154,7 @@ python -m unittest discover -s tests -v
 
 ```text
 Minecraft-Chinese-Pinyin-Resource-Pack/
-├── .config                             # Generator configuration file (color, style, recall)
+├── .config                             # Generator configuration file (color, style, case, brackets)
 ├── .github/
 │   └── workflows/
 │       ├── ci.yml                      # Automated CI workflow (Python 3.9-3.13)
@@ -155,15 +169,15 @@ Minecraft-Chinese-Pinyin-Resource-Pack/
 ├── dist/                               # Generated unpacked packs and archives
 │   ├── Pinyin_Resource_Pack/           # Java pack (zh_cn, zh_hk, zh_tw, lzh, zh_py, zh_zy, zh_yue)
 │   ├── Pinyin_Bedrock_Pack/            # Bedrock pack (manifest.json, texts/)
-│   ├── Minecraft-Chinese-Pinyin-v1.2.1.zip
-│   ├── Minecraft-Chinese-Pinyin-v1.2.1-Numbers.zip
-│   ├── Minecraft-Chinese-Pinyin-v1.2.1-Recall.zip
-│   └── Minecraft-Chinese-Pinyin-v1.2.1.mcpack
+│   ├── Minecraft-Chinese-Pinyin-v1.2.2.zip
+│   ├── Minecraft-Chinese-Pinyin-v1.2.2-Numbers.zip
+│   ├── Minecraft-Chinese-Pinyin-v1.2.2-Recall.zip
+│   └── Minecraft-Chinese-Pinyin-v1.2.2.mcpack
 ├── release/                            # Distribution release assets
 │   ├── RELEASE_NOTES.md
 │   └── SHA256SUMS.txt
 ├── tests/
-│   └── test_pack.py                    # Automated test suite (20 unit tests)
+│   └── test_pack.py                    # Automated test suite (26 unit tests)
 ├── banner.png                          # Repository banner
 ├── generate_pack.py                    # Pack generator script
 ├── pack.png                            # Pack icon (256x256)

@@ -1,5 +1,4 @@
-6135b43a97c134c91f4583604c5162cc1591c70d33e4bf545651485f6d76cdc0  Minecraft-Chinese-Pinyin-v1.2.1-Numbers.zip
-a22c5f3d7735d9356339988e656096f5c01ababef8ead7e398b329937b54c1a9  Minecraft-Chinese-Pinyin-v1.2.1-Recall.zip
-1802e3cafbe7d2e9948005bef9e4922360cc8e3aad5353263b9ea16bc7532488  Minecraft-Chinese-Pinyin-v1.2.1.zip
-9a4e52b5e57540bdd64a76d66d43508489edfb8c3c0b61ef6c12cf9b9964d487  Minecraft-Chinese-Pinyin-v1.2.1.mcpack
-
+a239443eebf81e13219a8e8dee111d7f432bd541a1680309cf30b09644716022  Minecraft-Chinese-Pinyin-v1.2.2.zip
+103d9bac97df24b3965af3e274fa93b48f4134fb57eb336a579c9cca7907abb0  Minecraft-Chinese-Pinyin-v1.2.2-Numbers.zip
+1bf970fcb9c1c20e52f114704f17c12a143c2b5bd56d045cefebc211f9734318  Minecraft-Chinese-Pinyin-v1.2.2-Recall.zip
+524fd6fba18f8989d684c141a07389e251508f3d557e8e7e70788becdc3afa60  Minecraft-Chinese-Pinyin-v1.2.2.mcpack

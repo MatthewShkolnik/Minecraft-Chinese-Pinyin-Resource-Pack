@@ -14,6 +14,10 @@ from generate_pack import (
     load_config,
     parse_args,
     normalize_color_code,
+    normalize_bracket_style,
+    BRACKET_STYLES,
+    fetch_json,
+    get_version_info,
     __version__
 )
 
@@ -305,6 +309,147 @@ class TestPinyinGenerator(unittest.TestCase):
         self.assertIn("item.diamond_sword.name=钻石剑 §7(Zuànshí Jiàn)§r", processed)
         self.assertIn("commands.ability.description=Sets a player's ability.", processed)
         self.assertIn("accessibility.chat.howtoopen=按 §7(Àn)§r %s 打开聊天 §7(Dǎkāi Liáotiān)§r", processed)
+
+    def test_polyphone_overrides_v122(self):
+        """Verify v1.2.2 polyphone overrides for Minecraft domain terms."""
+        # Multishot enchantment (多重射击) should be Duōchóng, not Duōzhòng
+        res_multishot = convert_to_pinyin("多重射击")
+        self.assertIn("Duōchóng", res_multishot)
+        self.assertNotIn("Duōzhòng", res_multishot)
+
+        # Stonecutter (切石机) should be Qiēshíjī, not Qiè
+        res_cutter = convert_to_pinyin("切石机")
+        self.assertIn("Qiē", res_cutter)
+        self.assertNotIn("Qiè", res_cutter)
+
+        # Calibrated Sculk Sensor (校准幽匿感测体) should be Jiàozhǔn
+        res_calibrated = convert_to_pinyin("校准幽匿感测体")
+        self.assertIn("Jiàozhǔn", res_calibrated)
+        self.assertNotIn("Xiàozhǔn", res_calibrated)
+
+        # Stripped wood (剥皮) should be Bōpí
+        res_stripped = convert_to_pinyin("剥皮橡木")
+        self.assertIn("Bōpí", res_stripped)
+        self.assertNotIn("Bāopí", res_stripped)
+
+        # Heavy Core (重型核心)
+        res_core = convert_to_pinyin("重型核心")
+        self.assertIn("Zhòngxíng", res_core)
+
+        # Bad Omen / Ominous Bottle (不祥之兆, 不祥之瓶, 不祥试炼)
+        res_omen = convert_to_pinyin("不祥之兆")
+        self.assertIn("Bùxiáng", res_omen)
+        res_bottle = convert_to_pinyin("不祥之瓶")
+        self.assertIn("Bùxiáng", res_bottle)
+        res_trial = convert_to_pinyin("不祥试炼")
+        self.assertIn("Bùxiáng", res_trial)
+
+        # Wind charge (风弹)
+        res_wind = convert_to_pinyin("旋风人的风弹")
+        self.assertIn("Fēngdàn", res_wind)
+
+    def test_pinyin_casing(self):
+        """Verify pinyin_case options (title, lower, upper)."""
+        # Title case (default)
+        res_title = convert_to_pinyin("钻石剑", pinyin_case="title")
+        self.assertEqual(res_title, "钻石剑 §7(Zuànshí Jiàn)§r")
+
+        # Lower case (standard Hanyu Pinyin orthography)
+        res_lower = convert_to_pinyin("钻石剑", pinyin_case="lower")
+        self.assertEqual(res_lower, "钻石剑 §7(zuànshí jiàn)§r")
+
+        # Upper case
+        res_upper = convert_to_pinyin("钻石剑", pinyin_case="upper")
+        self.assertEqual(res_upper, "钻石剑 §7(ZUÀNSHÍ JIÀN)§r")
+
+        # Lower case with tone numbers
+        res_num_lower = convert_to_pinyin("钻石剑", pinyin_style="numbers", pinyin_case="lower")
+        self.assertEqual(res_num_lower, "钻石剑 §7(zuan4shi2 jian4)§r")
+
+        # Lower case with Classical Chinese
+        res_lzh_lower = convert_to_pinyin("䃮", is_classical=True, pinyin_case="lower")
+        self.assertEqual(res_lzh_lower, "䃮 §7(tán)§r")
+
+        # Upper case with Jyutping
+        res_jy_upper = convert_to_pinyin("鑽石劍", pinyin_style="jyutping", pinyin_case="upper")
+        self.assertEqual(res_jy_upper, "鑽石劍 §7(ZYUN3 SEK6 GIM3)§r")
+
+        # Recall mode with lower case
+        res_recall_lower = convert_to_pinyin("钻石剑", pinyin_case="lower", recall=True)
+        self.assertEqual(res_recall_lower, "zuànshí jiàn §7(钻石剑)§r")
+
+    def test_bracket_styles(self):
+        """Verify bracket_style options (parentheses, brackets, angle, slash, none)."""
+        # Round parentheses (default)
+        res_paren = convert_to_pinyin("钻石剑", bracket_style="parentheses")
+        self.assertEqual(res_paren, "钻石剑 §7(Zuànshí Jiàn)§r")
+
+        # Square brackets
+        res_bracket = convert_to_pinyin("钻石剑", bracket_style="brackets")
+        self.assertEqual(res_bracket, "钻石剑 §7[Zuànshí Jiàn]§r")
+
+        # Angle brackets
+        res_angle = convert_to_pinyin("钻石剑", bracket_style="angle")
+        self.assertEqual(res_angle, "钻石剑 §7<Zuànshí Jiàn>§r")
+
+        # Slash
+        res_slash = convert_to_pinyin("钻石剑", bracket_style="slash")
+        self.assertEqual(res_slash, "钻石剑 §7/ Zuànshí Jiàn§r")
+
+        # None (un-bracketed)
+        res_none = convert_to_pinyin("钻石剑", bracket_style="none")
+        self.assertEqual(res_none, "钻石剑 §7Zuànshí Jiàn§r")
+
+        # Unstyled (no color) with square brackets
+        res_plain_bracket = convert_to_pinyin("钻石剑", pinyin_color=None, bracket_style="brackets")
+        self.assertEqual(res_plain_bracket, "钻石剑 [Zuànshí Jiàn]")
+
+        # Recall mode with square brackets
+        res_recall_bracket = convert_to_pinyin("钻石剑", bracket_style="brackets", recall=True)
+        self.assertEqual(res_recall_bracket, "Zuànshí Jiàn §7[钻石剑]§r")
+
+        # Recall mode with slash
+        res_recall_slash = convert_to_pinyin("钻石剑", bracket_style="slash", recall=True)
+        self.assertEqual(res_recall_slash, "Zuànshí Jiàn §7/ 钻石剑§r")
+
+    def test_config_casing_and_brackets(self):
+        """Verify pinyin_case, bracket_style, and offline options can be loaded from .config."""
+        import tempfile
+
+        with tempfile.NamedTemporaryFile("w", delete=False, suffix=".config") as f:
+            f.write("pinyin_case = lower\nbracket_style = brackets\noffline = true\n")
+            tmp_cfg = f.name
+        try:
+            parsed = parse_args(["--config", tmp_cfg])
+            self.assertEqual(parsed.pinyin_case, "lower")
+            self.assertEqual(parsed.bracket_style, "brackets")
+            self.assertTrue(parsed.offline)
+
+            # CLI flag overrides config
+            parsed_override = parse_args(["--config", tmp_cfg, "--pinyin-case", "upper", "--bracket-style", "angle"])
+            self.assertEqual(parsed_override.pinyin_case, "upper")
+            self.assertEqual(parsed_override.bracket_style, "angle")
+        finally:
+            os.remove(tmp_cfg)
+
+    def test_offline_mode(self):
+        """Verify offline mode behavior with cache and missing files."""
+        # When cache exists, offline mode retrieves version info successfully
+        v_id, v_url = get_version_info(target_version="26.3", cache_dir=".cache", offline=True)
+        self.assertEqual(v_id, "26.3")
+        self.assertTrue(v_url.startswith("http"))
+
+        # When cache is missing and offline=True, fetch_json raises RuntimeError
+        with self.assertRaises(RuntimeError) as ctx:
+            fetch_json("https://dummy.example.com", cache_path=".cache/nonexistent_dummy.json", offline=True)
+        self.assertIn("Offline mode", str(ctx.exception))
+
+    def test_bedrock_casing_and_brackets(self):
+        """Verify process_bedrock_lang applies custom casing and bracket styling."""
+        raw = "item.diamond_sword.name=钻石剑\n"
+        res = process_bedrock_lang(raw, {}, pinyin_case="lower", bracket_style="brackets")
+        self.assertIn("item.diamond_sword.name=钻石剑 §7[zuànshí jiàn]§r", res)
+
 
 
 class TestBuiltAssets(unittest.TestCase):
