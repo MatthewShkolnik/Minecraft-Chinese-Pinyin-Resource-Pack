@@ -8,8 +8,10 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Python 3.9 is not available on newer ubuntu-latest images; test it on 24.04
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
 
@@ -28,10 +30,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run test suite
+      - name: Build all variants (Java + Bedrock)
+        run: |
+          python generate_pack.py --all-variants --no-zip
+
+      - name: Run test suite (unit tests + built asset checks)
         run: |
           python -m unittest discover -s tests -v
-
-      - name: Test generator dry-run / build verification
-        run: |
-          python generate_pack.py --langs zh_cn.json --no-zip

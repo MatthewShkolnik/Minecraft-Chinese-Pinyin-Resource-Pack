@@ -8,9 +8,9 @@ Follow these instructions to install the Minecraft Chinese Pinyin Resource Pack 
 
 ### Step 1: Download the Resource Pack
 Download your desired release variant:
-* `Minecraft-Chinese-Pinyin-v1.2.1.zip` (Standard tone marks)
-* `Minecraft-Chinese-Pinyin-v1.2.1-Numbers.zip` (Tone numbers)
-* `Minecraft-Chinese-Pinyin-v1.2.1-Recall.zip` (Recall mode)
+* `Minecraft-Chinese-Pinyin-v1.3.0.zip` (Standard tone marks)
+* `Minecraft-Chinese-Pinyin-v1.3.0-Numbers.zip` (Tone numbers)
+* `Minecraft-Chinese-Pinyin-v1.3.0-Recall.zip` (Recall mode)
 
 Do not unzip the archive unless your launcher requires unpacked folders; Minecraft natively loads `.zip` packs.
 
@@ -29,16 +29,23 @@ Do not unzip the archive unless your launcher requires unpacked folders; Minecra
 
 ### Step 4: Language Selection
 Under **Options** -> **Language...**, select:
-* **中文 (拼音)** - Mandarin with Pinyin
+* **中文 (拼音)** - Simplified Chinese with Pinyin
+* **中文 (繁體拼音)** - Traditional Chinese with Pinyin
 * **中文 (注音)** - Taiwan Traditional Chinese with Zhuyin (Bopomofo)
 * **廣東話 (粵拼)** - Hong Kong Cantonese with Jyutping
-* Or standard dialects (`zh_cn`, `zh_tw`, `zh_hk`, `lzh`) or **English (US)**.
+* Or the standard dialects (`zh_cn`, `zh_tw`, `zh_hk`, `lzh`), which also show annotations while the pack is active.
+
+> **English is replaced too.** While the pack is selected, **English (US)** (labeled *US (Chinese Pinyin Fallback)*) shows Chinese with Pinyin. Deselect the pack to play in plain English.
 
 ---
 
 ## Bedrock Edition
 
-1. Download `Minecraft-Chinese-Pinyin-v1.2.1.mcpack`.
+1. Download one of:
+   * `Minecraft-Chinese-Pinyin-v1.3.0.mcpack` (Standard tone marks)
+   * `Minecraft-Chinese-Pinyin-v1.3.0-Numbers.mcpack` (Tone numbers)
+   * `Minecraft-Chinese-Pinyin-v1.3.0-Recall.mcpack` (Recall mode)
 2. Double-click or open the `.mcpack` file on your device (Windows, Android, iOS, iPadOS).
 3. Minecraft Bedrock Edition will launch and import the pack automatically.
-4. Navigate to **Settings** -> **Global Resources** (or individual world settings), select **Minecraft Chinese with Pinyin**, and click **Activate**.
+4. Navigate to **Settings** -> **Global Resources** (or individual world settings), select **Minecraft Chinese with Pinyin** (variants show their name in parentheses, e.g. *(Tone Numbers)*), and click **Activate**.
+5. Under **Settings** -> **Language**, choose **简体中文** or **繁體中文**. While the pack is active, **English** also shows Chinese with Pinyin.
