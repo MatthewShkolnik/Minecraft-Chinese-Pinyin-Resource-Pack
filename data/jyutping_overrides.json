@@ -1,0 +1,9 @@
+{
+  "_description": "Minecraft-specific Cantonese Jyutping phrase overrides applied on top of ToJyutping (Traditional / Hong Kong forms, space-separated syllables).",
+  "phrases": {
+    "多重": "do1 cung4",
+    "多重射擊": "do1 cung4 se6 gik1",
+    "校準": "gaau3 zeon2",
+    "重生錨": "cung4 sang1 naau4"
+  }
+}

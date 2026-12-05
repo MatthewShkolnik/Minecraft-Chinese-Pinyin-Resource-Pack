@@ -9,7 +9,7 @@ on:
       tag:
         description: "Tag to publish"
         required: true
-        default: "v1.2.2"
+        default: "v1.3.0"
 
 permissions:
   contents: write
@@ -36,15 +36,18 @@ jobs:
       - name: Build release archive and checksums
         id: build
         run: |
-          TAG="${{ github.ref_name || inputs.tag }}"
+          TAG="${{ inputs.tag || github.ref_name }}"
           ZIP_NAME="Minecraft-Chinese-Pinyin-${TAG}.zip"
           echo "Building release package for tag: ${TAG} (${ZIP_NAME})"
           
           # Clean any stale release archives
           rm -f release/*.zip release/*.mcpack
           
-          # Build packages into release folder with all variants
+          # Build packages into release folder with all variants (3 Java .zip + 3 Bedrock .mcpack)
           python generate_pack.py --all-variants --output-dir release --zip-name "${ZIP_NAME}"
+
+          # Publish the generated pack.mcmeta (not a hand-maintained copy)
+          cp release/Pinyin_Resource_Pack/pack.mcmeta release/pack.mcmeta
           
           # Compute sha256 checksum for all generated archives
           cd release
@@ -54,8 +57,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name || inputs.tag }}
-          name: Minecraft Chinese with Pinyin (${{ github.ref_name || inputs.tag }})
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Minecraft Chinese with Pinyin (${{ inputs.tag || github.ref_name }})
           body_path: release/RELEASE_NOTES.md
           files: |
             release/Minecraft-Chinese-Pinyin-*.zip

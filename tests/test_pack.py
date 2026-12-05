@@ -1,25 +1,45 @@
 import os
 import json
 import re
+import tempfile
 import unittest
+import zipfile
 from generate_pack import (
     CJK_REGEX,
     is_command_key,
     convert_to_pinyin,
     convert_to_jyutping,
     convert_to_bopomofo,
+    convert_lang_data,
     process_bedrock_lang,
+    should_annotate,
+    build_pack_mcmeta,
+    build_pack_variant,
+    build_bedrock_pack,
     load_overrides,
-    load_cantonese_dict,
+    load_jyutping_overrides,
     load_config,
     parse_args,
     normalize_color_code,
     normalize_bracket_style,
+    normalize_tone_palette,
     BRACKET_STYLES,
+    DEFAULT_TONE_PALETTE,
+    VARIANTS,
     fetch_json,
     get_version_info,
     __version__
 )
+
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+OVERRIDES_PATH = os.path.join(TESTS_DIR, "..", "data", "pinyin_overrides.json")
+
+
+def write_temp_config(text):
+    f = tempfile.NamedTemporaryFile("w", delete=False, suffix=".config", encoding="utf-8")
+    f.write(text)
+    f.close()
+    return f.name
 
 class TestPinyinGenerator(unittest.TestCase):
     @classmethod
@@ -261,19 +281,19 @@ class TestPinyinGenerator(unittest.TestCase):
         """Verify Bopomofo (Zhuyin) tone annotation."""
         # Default §7 styling
         res = convert_to_pinyin("鑽石劍", pinyin_style="bopomofo")
-        self.assertEqual(res, "鑽石劍 §7(ㄗㄨㄢ ㄕˊ ㄐㄧㄢˋ)§r")
+        self.assertEqual(res, "鑽石劍 §7(ㄗㄨㄢˋ ㄕˊ ㄐㄧㄢˋ)§r")
 
         # Via convert_to_bopomofo helper
         res_helper = convert_to_bopomofo("鑽石劍")
-        self.assertEqual(res_helper, "鑽石劍 §7(ㄗㄨㄢ ㄕˊ ㄐㄧㄢˋ)§r")
+        self.assertEqual(res_helper, "鑽石劍 §7(ㄗㄨㄢˋ ㄕˊ ㄐㄧㄢˋ)§r")
 
         # Unstyled
         res_plain = convert_to_pinyin("鑽石劍", pinyin_style="bopomofo", pinyin_color=None)
-        self.assertEqual(res_plain, "鑽石劍 (ㄗㄨㄢ ㄕˊ ㄐㄧㄢˋ)")
+        self.assertEqual(res_plain, "鑽石劍 (ㄗㄨㄢˋ ㄕˊ ㄐㄧㄢˋ)")
 
         # Recall mode
         res_recall = convert_to_pinyin("鑽石劍", pinyin_style="bopomofo", recall=True)
-        self.assertEqual(res_recall, "ㄗㄨㄢ ㄕˊ ㄐㄧㄢˋ §7(鑽石劍)§r")
+        self.assertEqual(res_recall, "ㄗㄨㄢˋ ㄕˊ ㄐㄧㄢˋ §7(鑽石劍)§r")
 
     def test_jyutping_style(self):
         """Verify Cantonese Jyutping phonetic annotation."""
@@ -433,16 +453,27 @@ class TestPinyinGenerator(unittest.TestCase):
             os.remove(tmp_cfg)
 
     def test_offline_mode(self):
-        """Verify offline mode behavior with cache and missing files."""
-        # When cache exists, offline mode retrieves version info successfully
-        v_id, v_url = get_version_info(target_version="26.3", cache_dir=".cache", offline=True)
-        self.assertEqual(v_id, "26.3")
-        self.assertTrue(v_url.startswith("http"))
+        """Verify offline mode behavior with cache and missing files (no dependency on a local .cache)."""
+        with tempfile.TemporaryDirectory() as cache_dir:
+            manifest = {
+                "latest": {"release": "26.3"},
+                "versions": [{"id": "26.3", "url": "https://piston-meta.mojang.com/v1/packages/x/26.3.json"}]
+            }
+            with open(os.path.join(cache_dir, "version_manifest_v2.json"), "w", encoding="utf-8") as f:
+                json.dump(manifest, f)
 
-        # When cache is missing and offline=True, fetch_json raises RuntimeError
-        with self.assertRaises(RuntimeError) as ctx:
-            fetch_json("https://dummy.example.com", cache_path=".cache/nonexistent_dummy.json", offline=True)
-        self.assertIn("Offline mode", str(ctx.exception))
+            # When cache exists, offline mode retrieves version info successfully
+            v_id, v_url = get_version_info(target_version="26.3", cache_dir=cache_dir, offline=True)
+            self.assertEqual(v_id, "26.3")
+            self.assertTrue(v_url.startswith("http"))
+
+            # Latest release is resolved from the cached manifest
+            self.assertEqual(get_version_info(cache_dir=cache_dir, offline=True)[0], "26.3")
+
+            # When cache is missing and offline=True, fetch_json raises RuntimeError
+            with self.assertRaises(RuntimeError) as ctx:
+                fetch_json("https://dummy.example.com", cache_path=os.path.join(cache_dir, "missing.json"), offline=True)
+            self.assertIn("Offline mode", str(ctx.exception))
 
     def test_bedrock_casing_and_brackets(self):
         """Verify process_bedrock_lang applies custom casing and bracket styling."""
@@ -450,6 +481,272 @@ class TestPinyinGenerator(unittest.TestCase):
         res = process_bedrock_lang(raw, {}, pinyin_case="lower", bracket_style="brackets")
         self.assertIn("item.diamond_sword.name=钻石剑 §7[zuànshí jiàn]§r", res)
 
+
+
+class TestV130(unittest.TestCase):
+    """Regression tests for v1.3.0 bug fixes and features."""
+
+    @classmethod
+    def setUpClass(cls):
+        load_overrides(os.path.abspath(OVERRIDES_PATH))
+        load_jyutping_overrides()
+
+    # --- Pronunciation -----------------------------------------------------------------------
+
+    def test_golden_pronunciations(self):
+        """Every golden case (Simplified, Traditional, Zhuyin, Jyutping, Classical) matches exactly."""
+        with open(os.path.join(TESTS_DIR, "data", "pronunciation_cases.json"), encoding="utf-8") as f:
+            cases = json.load(f)["cases"]
+        for case in cases:
+            with self.subTest(text=case["text"], style=case.get("style", "marks")):
+                result = convert_to_pinyin(
+                    case["text"],
+                    is_classical=case.get("classical", False),
+                    pinyin_style=case.get("style", "marks"),
+                    pinyin_color=None
+                )
+                self.assertEqual(result, case["expected"])
+
+    def test_jyutping_never_falls_back_to_mandarin(self):
+        """Characters missing from the old 2,050-entry dictionary get real Jyutping."""
+        res = convert_to_pinyin("錶劃寸詞頗賦陣窄副唯揮象晴疫予", pinyin_style="jyutping", pinyin_color=None)
+        self.assertNotRegex(res, r'\b(zh|ch|sh|x|q)[a-zü]*\d')
+        self.assertIn("biu1 waak6 cyun3", res)
+
+    def test_pinyin_apostrophe(self):
+        """GB/T 16159: a syllable starting with a/o/e inside a word is preceded by an apostrophe."""
+        self.assertEqual(convert_to_pinyin("图案", pinyin_color=None), "图案 (Tú'àn)")
+        self.assertEqual(convert_to_pinyin("图案", pinyin_color=None, pinyin_case="upper"), "图案 (TÚ'ÀN)")
+        self.assertEqual(convert_to_pinyin("图案", pinyin_color=None, pinyin_style="plain"), "图案 (Tu'an)")
+        # Word-initial vowels and tone numbers take no apostrophe
+        self.assertEqual(convert_to_pinyin("恶魂", pinyin_color=None), "恶魂 (Èhún)")
+        self.assertEqual(convert_to_pinyin("图案", pinyin_color=None, pinyin_style="numbers"), "图案 (Tu2an4)")
+
+    # --- Formatting and spacing --------------------------------------------------------------
+
+    def test_formatting_codes_are_preserved(self):
+        """Source § codes are re-applied after annotations and never treated as Latin words."""
+        self.assertEqual(
+            convert_to_pinyin("设置§e重生点§f，好"),
+            "设置 §7(Shèzhì)§r§e 重生点 §7(Chóngshēng Diǎn)§r§e§f，好 §7(Hǎo)§r§f"
+        )
+        self.assertEqual(
+            convert_to_pinyin("§7体验。关闭"),
+            "§7体验 §7(Tǐyàn)§r§7。关闭 §7(Guānbì)§r§7"
+        )
+        # Bedrock line with a colored placeholder
+        bedrock = process_bedrock_lang("a.b=与最多 §d%d§r 名好友\n", {})
+        self.assertIn("与最多 §7(Yǔ Zuì Duō)§r §d%d§r 名好友 §7(Míng Hǎoyǒu)§r", bedrock)
+
+    def test_recall_preserves_camel_case(self):
+        """Recall mode must not split Latin words such as PvP or macOS."""
+        self.assertEqual(convert_to_pinyin("启用PvP", recall=True), "Qǐyòng §7(启用)§r PvP")
+        self.assertEqual(convert_to_pinyin("仅适用于macOS。", recall=True), "Jǐn Shìyòng Yú §7(仅适用于)§r macOS。")
+        self.assertEqual(convert_to_pinyin("%sHz", recall=True), "%sHz")
+
+    def test_placeholder_spacing(self):
+        """A placeholder following an annotation is separated by a space; '%' alone is not a word."""
+        self.assertEqual(convert_to_pinyin("下落的%s"), "下落的 §7(Xiàluò De)§r %s")
+        self.assertEqual(convert_to_pinyin("%1$s的%2$s"), "%1$s 的 §7(De)§r %2$s")
+        self.assertEqual(convert_to_pinyin("50%的"), "50%的 §7(De)§r")
+
+    # --- Configuration -----------------------------------------------------------------------
+
+    def test_config_inline_comments(self):
+        """The README's commented .config example parses to the intended values."""
+        tmp = write_temp_config(
+            "pinyin_color  = §7           # Formatting code (§7, §6), color name, or 'none'\n"
+            "pinyin_style  = marks        # marks, numbers, plain, bopomofo, jyutping\n"
+            "pinyin_case   = title        # title, lower, upper\n"
+            "bracket_style = parentheses  ; parentheses, brackets\n"
+            "recall        = false        # true or false\n"
+            "offline       = false        # true or false\n"
+        )
+        try:
+            parsed = parse_args(["--config", tmp])
+            self.assertEqual(parsed.pinyin_color, "§7")
+            self.assertEqual(parsed.pinyin_style, "marks")
+            self.assertEqual(parsed.pinyin_case, "title")
+            self.assertEqual(parsed.bracket_style, "parentheses")
+            self.assertFalse(parsed.recall)
+            self.assertFalse(parsed.offline)
+        finally:
+            os.remove(tmp)
+
+    def test_config_string_values_not_coerced_to_bool(self):
+        """'off' is a valid bracket style and color value, not a boolean."""
+        tmp = write_temp_config("bracket_style = off\npinyin_color = off\n")
+        try:
+            parsed = parse_args(["--config", tmp])
+            self.assertEqual(parsed.bracket_style, "none")
+            self.assertIsNone(parsed.pinyin_color)
+        finally:
+            os.remove(tmp)
+
+    def test_cli_can_disable_config_booleans(self):
+        tmp = write_temp_config("recall = true\noffline = yes\ntone_colors = on\n")
+        try:
+            parsed = parse_args(["--config", tmp])
+            self.assertTrue(parsed.recall)
+            self.assertTrue(parsed.offline)
+            self.assertTrue(parsed.tone_colors)
+            parsed = parse_args(["--config", tmp, "--no-recall", "--no-offline", "--no-tone-colors"])
+            self.assertFalse(parsed.recall)
+            self.assertFalse(parsed.offline)
+            self.assertFalse(parsed.tone_colors)
+        finally:
+            os.remove(tmp)
+
+    def test_config_invalid_values_fall_back(self):
+        tmp = write_temp_config(
+            "pinyin_style = Klingon\npinyin_case = UPPER\nannotate = sometimes\n"
+            "pinyin_color = sparkly\ntone_palette = c,6\n"
+        )
+        try:
+            parsed = parse_args(["--config", tmp])
+            self.assertEqual(parsed.pinyin_style, "marks")
+            self.assertEqual(parsed.pinyin_case, "upper")
+            self.assertEqual(parsed.annotate, "all")
+            self.assertEqual(parsed.pinyin_color, "§7")
+            self.assertEqual(parsed.tone_palette, DEFAULT_TONE_PALETTE)
+        finally:
+            os.remove(tmp)
+        with self.assertRaises(ValueError):
+            normalize_color_code("sparkly")
+
+    def test_style_aliases(self):
+        tmp = write_temp_config("pinyin_style = zhuyin\nannotate = names\n")
+        try:
+            parsed = parse_args(["--config", tmp])
+            self.assertEqual(parsed.pinyin_style, "bopomofo")
+            self.assertEqual(parsed.annotate, "names")
+        finally:
+            os.remove(tmp)
+
+    # --- Tone colors ------------------------------------------------------------------------
+
+    def test_tone_colors(self):
+        self.assertEqual(convert_to_pinyin("钻石剑", tone_colors=True), "钻石剑 §7(§9Zuàn§6shí §9Jiàn§7)§r")
+        self.assertEqual(
+            convert_to_pinyin("钻石剑", tone_colors=True, pinyin_color=None),
+            "钻石剑 (§9Zuàn§6shí §9Jiàn§r)"
+        )
+        self.assertEqual(
+            convert_to_pinyin("钻石剑", tone_colors=True, recall=True),
+            "§9Zuàn§6shí §9Jiàn§r §7(钻石剑)§r"
+        )
+        # Neutral tone uses the fifth palette color; repeated tones do not repeat the code
+        self.assertEqual(
+            convert_to_pinyin("竹子", tone_colors=True, pinyin_style="numbers"),
+            "竹子 §7(§6Zhu2§7zi§7)§r"
+        )
+        self.assertEqual(convert_to_pinyin("设置", tone_colors=True), "设置 §7(§9Shèzhì§7)§r")
+        # Zhuyin is colored; Jyutping is out of scope and stays plain
+        self.assertEqual(
+            convert_to_pinyin("鑽石", tone_colors=True, pinyin_style="bopomofo"),
+            "鑽石 §7(§9ㄗㄨㄢˋ §6ㄕˊ§7)§r"
+        )
+        self.assertEqual(convert_to_pinyin("鑽石", tone_colors=True, pinyin_style="jyutping"), "鑽石 §7(zyun3 sek6)§r")
+        # Custom palette by name, no brackets
+        self.assertEqual(
+            convert_to_pinyin("钻石剑", tone_colors=True, tone_palette="aqua,yellow,green,red,gray", bracket_style="none"),
+            "钻石剑 §cZuàn§eshí §cJiàn§r"
+        )
+
+    def test_tone_palette_validation(self):
+        self.assertEqual(normalize_tone_palette(None), DEFAULT_TONE_PALETTE)
+        self.assertEqual(normalize_tone_palette("c,6,a,9,7"), DEFAULT_TONE_PALETTE)
+        with self.assertRaises(ValueError):
+            normalize_tone_palette("c,6,a")
+        with self.assertRaises(ValueError):
+            normalize_tone_palette("c,6,a,9,none")
+
+    # --- Annotation scope -------------------------------------------------------------------
+
+    def test_should_annotate_scope(self):
+        self.assertTrue(should_annotate("gui.done", "完成", "all"))
+        self.assertTrue(should_annotate("item.minecraft.diamond_sword", "钻石剑", "names"))
+        self.assertTrue(should_annotate("block.minecraft.player_head.named", "%s的头颅", "names"))
+        self.assertFalse(should_annotate("gui.done", "完成", "names"))
+        self.assertFalse(should_annotate("item.minecraft.smithing_template.upgrade.desc", "放入下界合金锭。", "names"))
+        self.assertFalse(should_annotate("block.minecraft.x", "一二三四五六七八九十一二三", "names"))
+        self.assertTrue(should_annotate("tile.stone.name", "石头", "names", "bedrock"))
+        self.assertFalse(should_annotate("tile.stone.name", "石头", "names", "java"))
+
+    def test_annotate_names_in_lang_data(self):
+        raw = {
+            "item.minecraft.diamond_sword": "钻石剑",
+            "options.title": "选项",
+            "commands.give.success": "给予",
+        }
+        en = {"commands.give.success": "Gave"}
+        out = convert_lang_data(raw, en, annotate="names", pinyin_color=None)
+        self.assertEqual(out["item.minecraft.diamond_sword"], "钻石剑 (Zuànshí Jiàn)")
+        self.assertEqual(out["options.title"], "选项")
+        self.assertEqual(out["commands.give.success"], "Gave")
+        bedrock = process_bedrock_lang("item.diamond_sword.name=钻石剑\noptions.title=选项\n", {}, annotate="names")
+        self.assertIn("item.diamond_sword.name=钻石剑 §7(Zuànshí Jiàn)§r", bedrock)
+        self.assertIn("options.title=选项\n", bedrock)
+
+    # --- Packaging ---------------------------------------------------------------------------
+
+    def test_pack_mcmeta_formats(self):
+        """pack.mcmeta is valid before and after the 1.21.9 metadata change."""
+        meta = build_pack_mcmeta(97, "desc", [("zh_py", "中文 (拼音)", "Chinese with Pinyin")])
+        pack = meta["pack"]
+        self.assertEqual(pack["pack_format"], 97)
+        self.assertEqual(pack["min_format"], 32)
+        self.assertEqual(pack["max_format"], 97)
+        self.assertEqual(pack["supported_formats"], {"min_inclusive": 32, "max_inclusive": 97})
+        self.assertIn("zh_py", meta["language"])
+        old = build_pack_mcmeta(22, "desc", [])["pack"]
+        self.assertEqual((old["min_format"], old["max_format"]), (22, 22))
+
+    def test_java_build_icon_languages_and_clean_rebuild(self):
+        raw_langs = {
+            "zh_cn.json": {"item.minecraft.diamond_sword": "钻石剑"},
+            "zh_tw.json": {"item.minecraft.diamond_sword": "鑽石劍"},
+            "zh_hk.json": {"item.minecraft.diamond_sword": "鑽石劍"},
+        }
+        with tempfile.TemporaryDirectory() as dist:
+            pack_dir = os.path.join(dist, "Pinyin_Resource_Pack")
+            os.makedirs(pack_dir)
+            stale = os.path.join(pack_dir, "stale.txt")
+            open(stale, "w").close()
+
+            build_pack_variant(dist, "Pinyin_Resource_Pack", 97, list(raw_langs), raw_langs, {})
+            self.assertFalse(os.path.exists(stale), "stale files must not survive a rebuild")
+
+            with zipfile.ZipFile(os.path.join(dist, "Pinyin_Resource_Pack.zip")) as zf:
+                names = zf.namelist()
+                meta = json.loads(zf.read("pack.mcmeta"))
+                zh_pyt = json.loads(zf.read("assets/minecraft/lang/zh_pyt.json"))
+            self.assertIn("pack.png", names)
+            self.assertNotIn("stale.txt", names)
+            self.assertEqual(list(meta["language"]), ["zh_py", "zh_pyt", "zh_zy", "zh_yue"])
+            self.assertEqual(zh_pyt["item.minecraft.diamond_sword"], "鑽石劍 §7(Zuànshí Jiàn)§r")
+            self.assertEqual(zh_pyt["language.name"], "中文 (繁體拼音)")
+
+    def test_bedrock_variants_are_distinct(self):
+        texts = {
+            "en_US": "item.diamond_sword.name=Diamond Sword\n",
+            "zh_CN": "item.diamond_sword.name=钻石剑\n",
+            "zh_TW": "item.diamond_sword.name=鑽石劍\n",
+        }
+        with tempfile.TemporaryDirectory() as dist:
+            headers = []
+            for suffix, style, recall, label in VARIANTS:
+                name = "Pinyin_Bedrock_Pack" + (f"_{suffix}" if suffix else "")
+                build_bedrock_pack(dist, texts, pack_name=name, pinyin_style=style, recall=recall,
+                                   label=label, mcpack_filename=name + ".mcpack")
+                with zipfile.ZipFile(os.path.join(dist, name + ".mcpack")) as zf:
+                    self.assertIn("pack_icon.png", zf.namelist())
+                    headers.append(json.loads(zf.read("manifest.json"))["header"])
+            self.assertEqual(len({h["uuid"] for h in headers}), 3)
+            self.assertEqual(len({h["name"] for h in headers}), 3)
+            self.assertEqual(headers[0]["name"], "Minecraft Chinese with Pinyin")
+            self.assertEqual(headers[0]["uuid"], "2ff38f9d-48a2-5bd5-b819-07baeb1fe6b7",
+                             "standard variant UUID must stay stable so installs upgrade in place")
 
 
 class TestBuiltAssets(unittest.TestCase):
@@ -479,6 +776,12 @@ class TestBuiltAssets(unittest.TestCase):
         self.assertEqual(data["language"]["zh_zy"]["name"], "中文 (注音)")
         self.assertIn("zh_yue", data["language"])
         self.assertEqual(data["language"]["zh_yue"]["name"], "廣東話 (粵拼)")
+        self.assertIn("zh_pyt", data["language"])
+        self.assertEqual(data["language"]["zh_pyt"]["name"], "中文 (繁體拼音)")
+        # 1.21.9+ metadata fields, consistent with the legacy range
+        self.assertEqual(data["pack"]["min_format"], data["pack"]["supported_formats"]["min_inclusive"])
+        self.assertEqual(data["pack"]["max_format"], data["pack"]["supported_formats"]["max_inclusive"])
+        self.assertTrue(os.path.exists(os.path.join(self.dist_dir, "pack.png")))
 
     def test_command_keys_are_english_in_zh_cn(self):
         if not self.assets_exist:
